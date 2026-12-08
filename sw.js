@@ -1,4 +1,4 @@
-var CACHE='pharmacy-v2-5';
+var CACHE='pharmacy-v2-6';
 var SHELL=['./','./index.html','./manifest.json','./icon.svg','./zxing.min.js','./cairo-arabic-wght-normal.woff2','./cairo-latin-wght-normal.woff2',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'];
 self.addEventListener('install',function(e){e.waitUntil(caches.open(CACHE).then(function(c){return c.addAll(SHELL);}).then(function(){return self.skipWaiting();}));});
