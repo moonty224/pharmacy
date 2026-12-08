@@ -213,6 +213,7 @@ function daysTo(dateStr){if(!dateStr)return null;var d=new Date(dateStr+'T00:00:
 var toastT;
 function toast(m){var t=$('#toast'),x=$('#toastText');if(!t)return;x.textContent=m;t.firstChild.classList.add('on');clearTimeout(toastT);toastT=setTimeout(function(){t.firstChild.classList.remove('on');},2400);}
 function isManager(){return S.profile&&S.profile.role==='manager';}
+function canStock(){return !!S.profile&&(S.profile.role==='manager'||S.profile.can_manage_products===true);}
 
 /* ---------------- offline queue ---------------- */
 function qget(){try{return JSON.parse(localStorage.getItem(QUEUE_KEY)||'[]');}catch(e){return [];}}
@@ -408,14 +409,14 @@ function profitOf(list){
 
 /* ---------------- home ---------------- */
 function viewHome(){
-  var m=isManager(), closed=closedSales(), total=sumTotal(closed);
+  var m=isManager(), cs=canStock(), closed=closedSales(), total=sumTotal(closed);
   var pend=m?S.staff.filter(function(p){return p.role==='staff'&&p.status==='pending';}):[];
   var low=lowStock(), soon=expiring(90), exp=expired();
-  var h='<div class="hero"><div class="hero-top"><span>'+(m?'مبيعات النهاردة':'مبيعاتي النهاردة')+'</span><span class="pill">'+closed.length+' فاتورة</span></div>'+
+  var h='<div class="hero"><div class="hero-top"><span>'+(cs?'مبيعات النهاردة':'مبيعاتي النهاردة')+'</span><span class="pill">'+closed.length+' فاتورة</span></div>'+
     '<div class="hero-num">'+money(total)+'</div>'+
-    '<div class="hero-foot">'+(m?'الربح: '+money(profitOf(closed)):'شغّال على '+((S.profile.device_label)||'الموبايل ده'))+'</div></div>';
+    '<div class="hero-foot">'+(m?'الربح: '+money(profitOf(closed)):(cs?'مساعد مخزن: يضيف ويعدل الأدوية':'شغّال على '+((S.profile.device_label)||'الموبايل ده')))+'</div></div>';
   h+='<div class="quick"><button class="btn primary" data-act="tab" data-id="sell">تسجيل بيع</button>'+
-    (m?'<button class="btn ghost" data-act="new-item">إضافة دواء</button>':'<button class="btn ghost" data-act="new-order">طلب نواقص</button>')+'</div>';
+    (cs?'<button class="btn ghost" data-act="new-item">إضافة دواء</button>':'<button class="btn ghost" data-act="new-order">طلب نواقص</button>')+'</div>';
   if(pend.length) h+='<div style="margin-top:12px"><button class="banner" data-act="tab" data-id="staff"><span>'+pend.length+' موبايل مستني موافقتك</span><span class="badge">'+pend.length+'</span></button></div>';
   if(S.queued) h+='<div style="margin-top:12px"><button class="banner" data-act="sync"><span>'+S.queued+' عملية بيع مستنية الشبكة</span><span class="badge">'+S.queued+'</span></button></div>';
   h+='<div class="stats">'+
@@ -461,14 +462,14 @@ function prodRow(p){
   if(d!==null&&d<0) tag='<span class="tag exp">منتهي</span>';
   else if(d!==null&&d<=90) tag='<span class="tag soon">ينتهي بعد '+d+' يوم</span>';
   if(num(p.qty)<=num(p.min_qty)) tag+='<span class="tag qty">ناقص</span>';
-  var m=isManager();
+  var m=canStock();
   return '<button class="item" data-act="'+(m?'edit-item':'noop')+'" data-id="'+p.id+'"><div class="item-main">'+
     '<div class="item-name">'+esc(p.name)+'</div>'+
     '<div class="item-meta"><span>'+money(p.price)+'</span><span>الكمية: '+num(p.qty)+'</span>'+tag+'</div></div>'+
     '<div class="item-side">'+(m?'<div class="tiny">تعديل</div>':'')+'</div></button>';
 }
 function viewStock(){
-  var m=isManager();
+  var m=canStock();
   var chips=[['all','الكل'],['low','نواقص'],['soon','قرب الانتهاء'],['exp','منتهي']];
   var h='<div class="searchbar"><input id="q" placeholder="ابحث باسم الدواء…" value="'+esc(S.q)+'" autocomplete="off"><span class="sicon">🔍</span></div>'+
     '<div class="chips">'+chips.map(function(c){return '<button class="chip '+(S.filter===c[0]?'on':'')+'" data-act="filter" data-id="'+c[0]+'">'+c[1]+'</button>';}).join('')+'</div>';
@@ -579,11 +580,14 @@ function viewStaff(){
   var blk=S.staff.filter(function(p){return p.status==='blocked';});
   function row(p){
     var st=p.status==='pending'?'<span class="tag soon">مستني موافقة</span>':(p.status==='blocked'?'<span class="tag exp">متوقف</span>':'<span class="tag ok">شغّال</span>');
+    var perm=(p.role!=='manager'&&p.status==='active')
+      ? '<button class="chip sm'+(p.can_manage_products?' on':'')+'" data-act="staff-perm" data-id="'+p.id+'" data-v="'+(p.can_manage_products?'off':'on')+'">'+(p.can_manage_products?'يضيف أدوية ✓':'يضيف أدوية')+'</button>'
+      : '';
     return '<div class="item"><div class="item-main"><div class="item-name">'+esc(p.full_name||'موظف')+(p.role==='manager'?' <span class="tag">مدير</span>':'')+'</div>'+
       '<div class="item-meta">'+st+(p.device_label?'<span>'+esc(p.device_label)+'</span>':'')+'<span>'+fmtDate(p.created_at)+'</span></div></div>'+
       '<div class="item-side" style="display:flex;flex-direction:column;gap:6px">'+
       (p.role==='manager'?'':(p.status==='active'
-        ?'<button class="chip sm danger" data-act="staff-status" data-id="'+p.id+'" data-v="blocked">إيقاف</button>'
+        ? perm+'<button class="chip sm danger" data-act="staff-status" data-id="'+p.id+'" data-v="blocked">إيقاف</button>'
         :'<button class="chip sm" data-act="staff-status" data-id="'+p.id+'" data-v="active">موافقة</button>'))+
       '</div></div>';
   }
@@ -737,6 +741,12 @@ function setOrderStatus(id,st){
     toast('تم التحديث'); loadOrders().then(renderView);
   });
 }
+function setStaffPerm(id,on){
+  sb.from('profiles').update({can_manage_products:on}).eq('id',id).then(function(r){
+    if(r.error) return toast('مشكلة: '+r.error.message);
+    toast(on?'بقى يقدر يضيف ويعدل الأدوية':'رجع موظف عادي'); loadStaff().then(renderView);
+  });
+}
 function setStaffStatus(id,st){
   sb.from('profiles').update({status:st,approved_at:st==='active'?new Date().toISOString():null,approved_by:S.profile.id}).eq('id',id).then(function(r){
     if(r.error) return toast('مشكلة: '+r.error.message);
@@ -794,6 +804,7 @@ document.addEventListener('click',function(e){
   if(act==='save-order'){ saveOrder(); return; }
   if(act==='order-status'){ setOrderStatus(id,vv); return; }
   if(act==='staff-status'){ setStaffStatus(id,vv); return; }
+  if(act==='staff-perm'){ setStaffPerm(id,vv==='on'); return; }
   if(act==='sale'){ saleSheet(id); return; }
   if(act==='void-sale'){ voidSale(id); return; }
   if(act==='range'){ S.range=Number(id); loadSales().then(renderView); return; }
@@ -835,14 +846,17 @@ function seed(){
   ];
   S.staff=[
     {id:'m1',role:'manager',status:'active',full_name:'مدير الصيدلية',created_at:iso(4000)},
-    {id:'s1',role:'staff',status:'active',full_name:'محمد',device_label:'موبايل الكاشير',created_at:iso(3000)},
+    {id:'s1',role:'staff',status:'active',full_name:'محمد',device_label:'موبايل الكاشير',can_manage_products:true,created_at:iso(3000)},
+    {id:'s3',role:'staff',status:'active',full_name:'أحمد',device_label:'موبايل الاستقبال',can_manage_products:false,created_at:iso(2600)},
     {id:'s2',role:'staff',status:'pending',full_name:'سارة',device_label:'موبايل تاني',created_at:iso(20)}
   ];
 }
 
 function boot(){
   if(PREVIEW){
-    S.profile=PREVIEW_ROLE?{id:'s1',role:'staff',status:'active',full_name:'محمد',device_label:'موبايل الكاشير'}:{id:'m1',role:'manager',status:'active',full_name:'مدير الصيدلية'};
+    var asst=/preview=assistant/.test(location.search);
+    S.profile=asst?{id:'s1',role:'staff',status:'active',full_name:'محمد',device_label:'موبايل الكاشير',can_manage_products:true}
+      :(PREVIEW_ROLE?{id:'s1',role:'staff',status:'active',full_name:'محمد',device_label:'موبايل الكاشير'}:{id:'m1',role:'manager',status:'active',full_name:'مدير الصيدلية'});
     seed();
     var tab=(location.hash||'#home').replace('#','')||'home';
     if(tab==='loginstaff'){ renderLogin(); renderLoginForm('s'); return; }
