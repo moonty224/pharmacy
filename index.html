@@ -186,6 +186,13 @@ main{padding:14px 14px calc(var(--tab) + 40px + env(safe-area-inset-bottom));max
 .scanlog .kv.tot{border-top:1px solid var(--line);margin-top:4px;padding-top:6px;font-weight:800}
 .scanmiss{background:#eef4ff;color:#12409e;border-radius:12px;padding:10px;font-size:14px;margin-top:10px}
 
+/* page background variants (preview: ?bg=1|2|3) */
+body.bg1{background-color:#f4f7fc;background-image:linear-gradient(rgba(244,247,252,.93),rgba(244,247,252,.93)),url('poster.jpg');background-size:cover,cover;background-position:center top,center top;background-repeat:no-repeat,no-repeat}
+body.bg2{background:#eef4ff;background-image:linear-gradient(180deg,#eaf1ff 0%,#dde9fb 45%,#eaf1ff 100%);background-attachment:fixed}
+.home-art{display:none}
+body.bg3 .home-art{display:block;margin-top:14px;border-radius:20px;min-height:210px;position:relative;overflow:hidden;box-shadow:var(--shadow);background:#fff url('poster.jpg') center 34%/cover no-repeat}
+body.bg3 .home-art::before{content:'';position:absolute;inset:0;background:linear-gradient(180deg,rgba(255,255,255,.66),rgba(255,255,255,.10) 52%,rgba(255,255,255,.52))}
+body.bg1 .sec,body.bg2 .sec,body.bg1 .empty,body.bg2 .empty{color:#52627a}
 /* splash */
 #splash{position:fixed;inset:0;z-index:200;background:#0b2f74 url('poster.jpg') center/cover no-repeat;display:grid;place-items:center;transition:opacity .35s ease}
 #splash.off{opacity:0;pointer-events:none}
@@ -222,6 +229,8 @@ var S={profile:null,tab:'home',products:[],sales:[],lines:{},orders:[],staff:[],
 var PREVIEW=/[?&]preview=/.test(location.search);
 var PREVIEW_ROLE=/preview=staff/.test(location.search);
 var KEEPSPLASH=/[?&]splash=1/.test(location.search);
+var BG=(function(m){return m?m[1]:'';})(/[?&]bg=([123])/.exec(location.search));
+if(BG){document.addEventListener('DOMContentLoaded',function(){document.body.className='bg'+BG;});}
 function hideSplash(){ if(KEEPSPLASH) return; var s=document.getElementById('splash'); if(!s) return; s.classList.add('off'); setTimeout(function(){ if(s&&s.parentNode) s.parentNode.removeChild(s); },450); }
 var ICON={
  home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg>',
@@ -494,6 +503,7 @@ function viewHome(){
   if(m&&S.orders.filter(function(o){return o.status==='new';}).length){
     h+='<div class="sec">طلبات النواقص الجديدة</div><div class="list">'+S.orders.filter(function(o){return o.status==='new';}).slice(0,3).map(orderRow).join('')+'</div>';
   }
+  if(BG==='3') h+='<div class="home-art"></div>';
   return h;
 }
 function saleRow(s){
