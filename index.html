@@ -484,9 +484,10 @@ function viewHome(){
 }
 function saleRow(s){
   var st=s.status==='void'?'<span class="tag exp">ملغية</span>':'<span class="tag ok">مقفولة</span>';
-  return '<button class="item" data-act="sale" data-id="'+s.id+'"><div class="item-main"><div class="item-name">'+money(s.total)+'</div>'+
-   '<div class="item-meta">'+st+'<span>'+fmtTime(s.created_at)+'</span></div></div>'+
-   '<div class="item-side"><div class="tiny">'+((S.lines[s.id]||[]).length?((S.lines[s.id]||[]).length+' صنف'):'فاتورة')+'</div></div></button>';
+  var cancel=(isManager()&&s.status!=='void')?'<button class="chip sm danger" data-act="void-ask" data-id="'+s.id+'" style="margin-top:6px">إلغاء</button>':'';
+  return '<div class="item" style="align-items:flex-start"><button class="item-main" style="text-align:right" data-act="sale" data-id="'+s.id+'"><div class="item-name">'+money(s.total)+'</div>'+
+   '<div class="item-meta">'+st+'<span>'+fmtTime(s.created_at)+'</span></div></button>'+
+   '<div class="item-side"><div class="tiny">'+((S.lines[s.id]||[]).length?((S.lines[s.id]||[]).length+' صنف'):'فاتورة')+'</div>'+cancel+'</div></div>';
 }
 
 /* ---------------- stock ---------------- */
@@ -578,7 +579,7 @@ function viewCart(){
       '<div class="item-side"><div style="font-weight:800;font-size:15px;color:var(--brand);white-space:nowrap">'+money(x.qty*uPrice(p))+'</div></div></div>';
   }).join('')+'</div>';
   h+='<div class="card" style="margin-top:12px"><div class="kv" style="font-size:17px;font-weight:800"><span>الإجمالي</span><b>'+money(cartTotal())+'</b></div></div>';
-  h+='<button class="btn primary wide" style="margin-top:12px" data-act="go-checkout">روح للدفع</button>';
+  h+='<button class="btn primary wide" style="margin-top:12px" data-act="go-checkout">مراجعة البيع</button>';
   h+='<button class="btn ghost wide" style="margin-top:8px" data-act="tab" data-id="sell">كمّل بيع</button>';
   return h;
 }
@@ -944,7 +945,7 @@ function saleSheet(id){
       '<div class="kv"><span>الوقت</span><b>'+fmtDate(s.created_at)+'</b></div>'+
       '<div class="kv"><span>الحالة</span><b>'+(s.status==='void'?'ملغية':'مقفولة')+'</b></div><div class="divider"></div>';
     h+= lines?lines.map(function(l){return '<div class="kv"><span>'+esc(l.name)+' × '+l.qty+'</span><b>'+money(num(l.price)*num(l.qty))+'</b></div>';}).join(''):'<div class="empty">جاري تحميل الأصناف…</div>';
-    if(isManager()&&s.status!=='void') h+='<button class="btn danger wide" style="margin-top:12px" data-act="void-sale" data-id="'+id+'">إلغاء الفاتورة وإرجاع الكمية</button>';
+    if(isManager()&&s.status!=='void') h+='<button class="btn danger wide" style="margin-top:12px" data-act="void-ask" data-id="'+id+'">إلغاء الفاتورة وإرجاع الكمية</button>';
     return h;
   }
   openSheet('فاتورة #'+String(id).slice(0,4),body());
@@ -964,14 +965,23 @@ function normDate(s){
   if(/^\d{4}-\d{2}-\d{2}$/.test(s)) return s;
   return null;
 }
-function saleDoneSheet(snap,total,info){
+function saleDoneSheet(snap,total,info,saleId){
   var h='<div class="card">'+snap.map(function(x){
     return '<div class="kv"><span>'+esc(x.name)+' × '+x.qty+(x.multi?(' '+esc(x.unit)):'')+'</span><b>'+money(x.qty*x.price)+'</b></div>';
   }).join('')+'<div class="divider"></div><div class="kv" style="font-size:18px;font-weight:800"><span>الإجمالي</span><b>'+money(total)+'</b></div></div>'+
   '<div class="tiny muted" style="margin-top:8px;text-align:center">'+esc(info)+' · '+fmtTime(new Date().toISOString())+'</div>'+
   '<button class="btn primary wide" style="margin-top:12px" data-act="new-sale">فاتورة جديدة</button>'+
+  (isManager()&&saleId?'<button class="btn danger wide" style="margin-top:8px" data-act="void-ask" data-id="'+saleId+'">إلغاء الفاتورة</button>':'')+
   '<button class="btn ghost wide" style="margin-top:8px" data-act="close-sheet">تمام</button>';
   openSheet('تم تسجيل البيع',h);
+}
+function voidAsk(id){
+  var s=S.sales.filter(function(x){return x.id===id;})[0];
+  var amt=s?money(s.total):'';
+  openSheet('إلغاء الفاتورة',
+    '<p class="small" style="margin-bottom:10px">'+(amt?('الفاتورة بمبلغ <b>'+amt+'</b>. '):'')+'الكمية هترجع للمخزون تاني، والفاتورة هتفضل مسجلة بحالة «ملغية» وتتشال من مبيعات النهاردة والربح.</p>'+
+    '<button class="btn danger wide" data-act="void-sale" data-id="'+id+'">أيوه، الغي الفاتورة</button>'+
+    '<button class="btn ghost wide" style="margin-top:8px" data-act="close-sheet">رجوع</button>');
 }
 function refreshSell(){
   if(S.tab==='cart'||S.tab==='checkout'){
@@ -994,7 +1004,7 @@ function confirmSale(){
       S.cart={}; S.cid=null; S.tab='sell';
       return loadAll().then(function(){
         renderShell(); renderView();
-        saleDoneSheet(snap,tot,r.ok?('فاتورة رقم '+String(r.id||'').slice(0,4)):'مستنية الشبكة — محفوظة على الموبايل');
+        saleDoneSheet(snap,tot,r.ok?('فاتورة رقم '+String(r.id||'').slice(0,4)):'مستنية الشبكة — محفوظة على الموبايل',r.ok?r.id:null);
         if(!r.ok) toast('الشبكة قطعت، البيع اتحفظ وهيترفع لوحده');
       });
     }
@@ -1059,8 +1069,8 @@ function setStaffStatus(id,st){
 }
 function voidSale(id){
   sb.rpc('void_sale',{sale_id:id}).then(function(r){
-    if(r.error) return toast('مشكلة: '+r.error.message);
-    closeSheet(); toast('تم إلغاء الفاتورة'); reload();
+    if(r.error) return toast('مشكلة: '+mapErr(r.error));
+    closeSheet(); toast('اتلغت الفاتورة ورجعت الكمية للمخزون'); reload();
   });
 }
 
@@ -1137,6 +1147,7 @@ document.addEventListener('click',function(e){
   if(act==='staff-status'){ setStaffStatus(id,vv); return; }
   if(act==='staff-perm'){ setStaffPerm(id,vv==='on'); return; }
   if(act==='sale'){ saleSheet(id); return; }
+  if(act==='void-ask'){ voidAsk(id); return; }
   if(act==='void-sale'){ voidSale(id); return; }
   if(act==='range'){ S.range=Number(id); loadSales().then(renderView); return; }
   if(act==='sync'){ flushQueue().then(function(){reload();}); return; }
