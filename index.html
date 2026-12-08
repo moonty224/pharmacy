@@ -164,6 +164,19 @@ main{padding:14px 14px calc(var(--tab) + 40px + env(safe-area-inset-bottom));max
 .banner .badge{background:#ea580c}
 .pill.role{background:rgba(255,255,255,.18)}
 .tiny{font-size:11.5px;color:var(--muted)}
+.scan-scrim{z-index:70}
+.scanbox{position:relative;border-radius:16px;overflow:hidden;background:#0b1a17;aspect-ratio:4/3}
+.scanbox video{width:100%;height:100%;object-fit:cover;display:block}
+.scanframe{position:absolute;left:7%;right:7%;top:31%;height:38%;border:2px solid #7fe3c9;border-radius:12px;box-shadow:0 0 0 9999px rgba(0,0,0,.26)}
+.scanhint{margin-top:8px;text-align:center;font-size:13px;color:var(--muted)}
+.scanhint.ok{color:#0e8f6f;font-weight:700}
+.scanhint.warn{color:#b45309;font-weight:700}
+.row-gap{display:flex;gap:8px;align-items:center}
+.row-gap input{flex:1}
+.scanlog{margin-top:10px;border:1px solid var(--line);border-radius:12px;padding:8px 10px}
+.scanlog .kv{padding:4px 0}
+.scanlog .kv.tot{border-top:1px solid var(--line);margin-top:4px;padding-top:6px;font-weight:800}
+.scanmiss{background:#fff4e5;color:#8a4b00;border-radius:12px;padding:10px;font-size:14px;margin-top:10px}
 .chip.danger{background:var(--danger-bg);color:var(--danger)}
 .warnline{background:var(--warn-bg);color:var(--warn);border-radius:10px;padding:8px 11px;font-size:12.5px;font-weight:700;margin-bottom:10px}
 .okline{background:var(--ok-bg);color:var(--ok);border-radius:10px;padding:8px 11px;font-size:12.5px;font-weight:700;margin-bottom:10px}
@@ -182,6 +195,7 @@ main{padding:14px 14px calc(var(--tab) + 40px + env(safe-area-inset-bottom));max
 <div id="toast"><div class="t" id="toastText"></div></div>
 <nav class="tabs" id="tabs" hidden></nav>
 <div id="sheetHost"></div>
+<div id="scanHost"></div>
 <script>
 (function(){
 'use strict';
@@ -454,7 +468,7 @@ function filteredProducts(){
   if(S.filter==='low') list=lowStock();
   else if(S.filter==='soon') list=expiring(90);
   else if(S.filter==='exp') list=expired();
-  if(q) list=list.filter(function(p){return (p.name||'').toLowerCase().indexOf(q)>=0||(p.category||'').toLowerCase().indexOf(q)>=0;});
+  if(q) list=list.filter(function(p){return (p.name||'').toLowerCase().indexOf(q)>=0||(p.category||'').toLowerCase().indexOf(q)>=0||String(p.barcode||'').indexOf(q)>=0;});
   return list;
 }
 function prodRow(p){
@@ -473,7 +487,7 @@ function viewStock(){
   var chips=[['all','الكل'],['low','نواقص'],['soon','قرب الانتهاء'],['exp','منتهي']];
   var h='<div class="searchbar"><input id="q" placeholder="ابحث باسم الدواء…" value="'+esc(S.q)+'" autocomplete="off"><span class="sicon">🔍</span></div>'+
     '<div class="chips">'+chips.map(function(c){return '<button class="chip '+(S.filter===c[0]?'on':'')+'" data-act="filter" data-id="'+c[0]+'">'+c[1]+'</button>';}).join('')+'</div>';
-  if(m) h+='<div class="row-between" style="margin-bottom:10px"><span class="tiny">'+S.products.length+' صنف</span><span><button class="chip sm" data-act="import">استيراد من Excel</button> <button class="chip sm" data-act="new-item">+ دواء</button></span></div>';
+  if(m) h+='<div class="row-between" style="margin-bottom:10px"><span class="tiny">'+S.products.length+' صنف</span><span><button class="chip sm" data-act="scan-find">📷 باركود</button> <button class="chip sm" data-act="import">استيراد من Excel</button> <button class="chip sm" data-act="new-item">+ دواء</button></span></div>';
   h+='<div id="listWrap">'+listHtml()+'</div>';
   return h;
 }
@@ -489,13 +503,14 @@ function cartItems(){
 }
 function cartTotal(){return cartItems().reduce(function(a,x){return a+x.qty*num(x.p.price);},0);}
 function viewSell(){
-  var h='<div class="searchbar"><input id="q" placeholder="ابحث عن دواء تبيعه…" value="'+esc(S.q)+'" autocomplete="off"><span class="sicon">🔍</span></div>';
+  var h='<button class="btn primary wide" style="margin-bottom:10px" data-act="scan-sell">📷 امسح باركود الصنف</button>';
+  h+='<div class="searchbar"><input id="q" placeholder="ابحث عن دواء تبيعه…" value="'+esc(S.q)+'" autocomplete="off"><span class="sicon">🔍</span></div>';
   h+='<div id="listWrap">'+sellList()+'</div><div id="cartWrap">'+cartBar()+'</div>';
   return h;
 }
 function sellList(){
   var q=(S.q||'').trim().toLowerCase();
-  var list=S.products.filter(function(p){return !q||(p.name||'').toLowerCase().indexOf(q)>=0;});
+  var list=S.products.filter(function(p){return !q||(p.name||'').toLowerCase().indexOf(q)>=0||String(p.barcode||'').indexOf(q)>=0;});
   if(!list.length) return '<div class="empty">مفيش نتايج</div>';
   return '<div class="list">'+list.slice(0,60).map(function(p){
     var inCart=S.cart[p.id]||0;
@@ -600,15 +615,142 @@ function viewStaff(){
   return h;
 }
 
+/* ---------------- barcode scanner ---------------- */
+var scanMode=null, scanStream=null, scanReader=null, scanTimer=null, scanLast='', scanLastAt=0;
+function findByBarcode(code){
+  var c=String(code||'').trim(); if(!c) return null;
+  return (S.products||[]).filter(function(p){return String(p.barcode||'').trim()===c;})[0]||null;
+}
+function loadZXing(){
+  if(window.ZXing) return Promise.resolve();
+  return new Promise(function(res,rej){
+    var s=document.createElement('script'); s.src='zxing.min.js';
+    s.onload=function(){res();}; s.onerror=function(){rej(new Error('load'));};
+    document.head.appendChild(s);
+  });
+}
+function scanHint(t,kind){
+  var h=document.getElementById('scanHint'); if(!h) return;
+  h.textContent=t; h.className='scanhint'+(kind?' '+kind:'');
+}
+function stopScanner(){
+  scanMode=null;
+  if(scanTimer){clearTimeout(scanTimer);scanTimer=null;}
+  if(scanStream){try{scanStream.getTracks().forEach(function(t){t.stop();});}catch(e){} scanStream=null;}
+  if(scanReader){try{scanReader.reset();}catch(e){} scanReader=null;}
+  var v=document.getElementById('scanVideo'); if(v){try{v.srcObject=null;}catch(e){}}
+}
+function closeScanner(){ stopScanner(); var host=document.getElementById('scanHost'); if(host) host.innerHTML=''; }
+function openScanner(mode){
+  scanMode=mode;
+  var t=mode==='sell'?'مسح باركود البيع':'مسح باركود الدواء';
+  var h='<div class="scrim on scan-scrim" data-act="scan-close"><div class="sheet scan-sheet" data-stop="1">'+
+    '<div class="sheet-h"><h3>'+t+'</h3><button class="icon-btn dark" data-act="scan-close">✕</button></div>'+
+    '<div class="sheet-b">'+
+      '<div class="scanbox"><video id="scanVideo" playsinline muted autoplay></video><div class="scanframe"></div></div>'+
+      '<div id="scanHint" class="scanhint">بفتح الكاميرا…</div>'+
+      (mode==='sell'?'<div id="scanLog"></div>':'')+
+      '<div class="field" style="margin-top:12px"><label>أو اكتب الباركود بنفسك</label><div class="row-gap">'+
+        '<input id="f-scan-manual" inputmode="numeric" autocomplete="off" placeholder="اكتب أرقام الباركود…">'+
+        '<button class="btn ghost" data-act="scan-manual" style="padding:11px 16px;white-space:nowrap">تم</button></div></div>'+
+      '<button class="btn ghost wide" style="margin-top:8px" data-act="scan-close">'+(mode==='sell'?'خلصت':'إلغاء')+'</button>'+
+    '</div></div></div>';
+  document.getElementById('scanHost').innerHTML=h;
+  if(mode==='sell') renderScanLog();
+  startCamera();
+}
+function startCamera(){
+  var video=document.getElementById('scanVideo'); if(!video) return;
+  if(!navigator.mediaDevices||!navigator.mediaDevices.getUserMedia){
+    scanHint('الكاميرا مش متاحة هنا — اكتب الباركود تحت','warn'); return;
+  }
+  navigator.mediaDevices.getUserMedia({video:{facingMode:{ideal:'environment'},width:{ideal:1280}},audio:false})
+  .then(function(stream){
+    scanStream=stream; video.srcObject=stream;
+    var pr=video.play(); if(pr&&pr.catch) pr.catch(function(){});
+    scanHint('وجّه الكاميرا ناحية الباركود');
+    if('BarcodeDetector' in window){
+      var det=null;
+      try{det=new BarcodeDetector();}catch(e){det=null;}
+      if(det){
+        (function loop(){
+          if(!scanStream) return;
+          det.detect(video).then(function(cs){ if(cs&&cs.length&&cs[0].rawValue) onScanCode(cs[0].rawValue); })
+            .catch(function(){})
+            .then(function(){ if(scanStream) scanTimer=setTimeout(loop,220); });
+        })();
+        return;
+      }
+    }
+    loadZXing().then(function(){
+      if(!scanStream) return;
+      scanReader=new ZXing.BrowserMultiFormatReader();
+      scanReader.decodeFromVideoElement(video,function(res){ if(res) onScanCode(res.getText()); });
+    }).catch(function(){ scanHint('تعذّر تشغيل قارئ الباركود — اكتب الرقم تحت','warn'); });
+  })
+  .catch(function(){ scanHint('مش قادر أفتح الكاميرا. اسمح للمتصفح بالكاميرا أو اكتب الباركود تحت','warn'); });
+}
+function onScanCode(code){
+  code=String(code||'').trim(); if(!code) return;
+  var t=Date.now();
+  if(code===scanLast&&t-scanLastAt<1600) return;
+  scanLast=code; scanLastAt=t;
+  if(navigator.vibrate){try{navigator.vibrate(45);}catch(e){}}
+  if(scanMode==='sell') return sellScanned(code);
+  if(scanMode==='find') return findScanned(code);
+  return stockScanned(code);
+}
+function stockScanned(code){
+  var p=findByBarcode(code), inp=document.getElementById('f-barcode');
+  if(inp) inp.value=code;
+  closeScanner();
+  if(p) toast('الباركود ده مسجل بالفعل لـ «'+p.name+'»');
+  else toast('تم قراءة الباركود');
+}
+function findScanned(code){
+  var p=findByBarcode(code);
+  closeScanner();
+  if(p){ productSheet(p); }
+  else { toast('باركود جديد — سجّل الصنف'); productSheet(null,code); }
+}
+function sellScanned(code){
+  var p=findByBarcode(code);
+  var log=document.getElementById('scanLog');
+  if(!p){
+    if(log) log.innerHTML='<div class="scanmiss">مفيش صنف مسجل بالباركود <b>'+esc(code)+'</b></div>'+
+      (canStock()?'<button class="btn ghost wide" data-act="scan-new" data-id="'+esc(code)+'" style="margin-top:8px">أضف الصنف ده جديد</button>'
+        :'<div class="tiny" style="margin-top:6px;text-align:center">ابحث بالاسم فوق، أو اعمل طلب نواقص</div>');
+    if(navigator.vibrate){try{navigator.vibrate([70,50,70]);}catch(e){}}
+    scanHint('الباركود مش معروف','warn');
+    return;
+  }
+  if(num(p.qty)<=0){ scanHint('«'+p.name+'» خلص من المخزن','warn'); return; }
+  var cur=S.cart[p.id]||0;
+  if(cur+1>num(p.qty)){ scanHint('الكمية المتاحة '+num(p.qty)+' بس','warn'); return; }
+  S.cart[p.id]=cur+1;
+  scanHint('اتضاف: '+p.name,'ok');
+  renderScanLog();
+}
+function renderScanLog(){
+  var log=document.getElementById('scanLog'); if(!log) return;
+  var items=cartItems();
+  if(!items.length){ log.innerHTML=''; return; }
+  log.innerHTML='<div class="scanlog">'+items.map(function(x){
+    return '<div class="kv"><span>'+esc(x.p.name)+' × '+x.qty+'</span><b>'+money(x.qty*num(x.p.price))+'</b></div>';
+  }).join('')+'<div class="kv tot"><span>الإجمالي</span><b>'+money(cartTotal())+'</b></div></div>'+
+  '<button class="btn primary wide" style="margin-top:8px" data-act="checkout">تم البيع</button>';
+}
+
 /* ---------------- sheets ---------------- */
 function openSheet(title,body){
   $('#sheetHost').innerHTML='<div class="scrim on" data-act="close-sheet"><div class="sheet" data-stop="1"><div class="sheet-h"><h3>'+title+'</h3><button class="icon-btn dark" data-act="close-sheet">✕</button></div><div class="sheet-b">'+body+'</div></div></div>';
 }
 function closeSheet(){$('#sheetHost').innerHTML='';}
-function productSheet(p){
-  var d=p||{name:'',category:'',unit:'علبة',price:'',cost:'',qty:'',min_qty:5,expiry:''};
+function productSheet(p,preBarcode){
+  var d=p||{name:'',category:'',unit:'علبة',price:'',cost:'',qty:'',min_qty:5,expiry:'',barcode:preBarcode||''};
   openSheet(p?'تعديل دواء':'دواء جديد',
     '<div class="field"><label>اسم الدواء</label><input id="f-name" value="'+esc(d.name)+'" placeholder="مثال: بنادول إكسترا 500"></div>'+
+    '<div class="field"><label>الباركود (اختياري)</label><div class="row-gap"><input id="f-barcode" inputmode="numeric" autocomplete="off" value="'+esc(d.barcode||'')+'" placeholder="امسح الباركود أو اكتبه"><button class="btn ghost" data-act="scan-stock" style="padding:11px 14px;white-space:nowrap">📷 امسح</button></div></div>'+
     '<div class="grid2"><div class="field"><label>سعر البيع</label><input id="f-price" inputmode="decimal" value="'+esc(d.price)+'"></div>'+
     '<div class="field"><label>سعر الشراء</label><input id="f-cost" inputmode="decimal" value="'+esc(d.cost)+'"></div></div>'+
     '<div class="grid2"><div class="field"><label>الكمية</label><input id="f-qty" inputmode="numeric" value="'+esc(d.qty)+'"></div>'+
@@ -704,11 +846,16 @@ function confirmSale(){
 function saveItem(id){
   var f={name:v('f-name').trim(),price:num(v('f-price')),cost:num(v('f-cost')),qty:parseInt(v('f-qty')||'0',10)||0,
     min_qty:parseInt(v('f-min')||'5',10)||0,unit:v('f-unit').trim()||'علبة',category:v('f-cat').trim(),
+    barcode:(document.getElementById('f-barcode')?document.getElementById('f-barcode').value.trim():'')||null,
     expiry:v('f-exp')||null,updated_by:S.profile.id};
   if(!f.name) return toast('اكتب اسم الدواء');
   var op=id?sb.from('products').update(f).eq('id',id):sb.from('products').insert(f);
   op.then(function(r){
-    if(r.error) return toast('مشكلة: '+r.error.message);
+    if(r.error){
+      var em=r.error.message||'';
+      if(/duplicate|unique|23505/i.test(em)) return toast('الباركود ده مسجل لصنف تاني');
+      return toast('مشكلة: '+em);
+    }
     closeSheet(); toast('تم الحفظ'); reload();
   });
 }
@@ -764,6 +911,18 @@ document.addEventListener('click',function(e){
   var el=e.target.closest('[data-act]'); if(!el) return;
   var act=el.getAttribute('data-act'), id=el.getAttribute('data-id'), vv=el.getAttribute('data-v');
   if(act==='close-sheet'){ if(el.classList.contains('scrim')&&e.target.closest('.sheet')) return; closeSheet(); return; }
+  if(act==='scan-close'){ if(el.classList.contains('scrim')&&e.target.closest('.scan-sheet')) return; closeScanner(); return; }
+  if(act==='scan-sell'){ openScanner('sell'); return; }
+  if(act==='scan-stock'){ openScanner('stock'); return; }
+  if(act==='scan-find'){ openScanner('find'); return; }
+  if(act==='scan-new'){ var bc=id||''; closeScanner(); productSheet(null,bc); return; }
+  if(act==='scan-manual'){
+    var mi=document.getElementById('f-scan-manual');
+    var mv=mi?(mi.value||'').trim():'';
+    if(!mv) return toast('اكتب الباركود الأول');
+    if(mi) mi.value='';
+    onScanCode(mv); return;
+  }
   if(act==='noop') return;
   if(act==='tab'){ go(id); return; }
   if(act==='lmode'){ renderLoginForm(id); return; }
@@ -788,7 +947,7 @@ document.addEventListener('click',function(e){
     if(S.cart[id]){ S.cart[id]--; if(!S.cart[id]) delete S.cart[id]; }
     refreshSell(); return;
   }
-  if(act==='checkout'){ checkoutSheet(); return; }
+  if(act==='checkout'){ closeScanner(); checkoutSheet(); return; }
   if(act==='confirm-sale'){ confirmSale(); return; }
   if(act==='new-item'){ productSheet(null); return; }
   if(act==='edit-item'){ var it=S.products.filter(function(x){return x.id===id;})[0]; productSheet(it); return; }
@@ -823,8 +982,8 @@ function seed(){
   var now=new Date();
   function iso(mins){return new Date(now.getTime()-mins*60000).toISOString();}
   S.products=[
-    {id:'p1',name:'بنادول إكسترا 500 مجم',price:45,cost:30,qty:24,min_qty:6,expiry:'2028-03-31',unit:'علبة'},
-    {id:'p2',name:'أوجمنتين 1 جم',price:95,cost:72,qty:8,min_qty:10,expiry:'2027-06-30',unit:'علبة'},
+    {id:'p1',name:'بنادول إكسترا 500 مجم',price:45,cost:30,qty:24,min_qty:6,expiry:'2028-03-31',unit:'علبة',barcode:'6221234567890'},
+    {id:'p2',name:'أوجمنتين 1 جم',price:95,cost:72,qty:8,min_qty:10,expiry:'2027-06-30',unit:'علبة',barcode:'6229876543210'},
     {id:'p3',name:'كونجستال',price:30,cost:20,qty:0,min_qty:5,expiry:'2027-01-31',unit:'شريط'},
     {id:'p4',name:'فولتارين جل',price:60,cost:42,qty:12,min_qty:4,expiry:'2028-09-30',unit:'أنبوبة'},
     {id:'p5',name:'أموكسيل 500',price:55,cost:40,qty:3,min_qty:6,expiry:'2027-02-28',unit:'كبسول'},
