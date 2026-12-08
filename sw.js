@@ -1,5 +1,5 @@
-var CACHE='pharmacy-v2-9';
-var SHELL=['./','./index.html','./manifest.json','./icon.svg','./zxing.min.js','./cairo-arabic-wght-normal.woff2','./cairo-latin-wght-normal.woff2',
+var CACHE='pharmacy-v2-10';
+var SHELL=['./','./index.html','./manifest.json','./icon.svg','./zxing.min.js','./cairo-arabic-wght-normal.woff2','./cairo-latin-wght-normal.woff2','./poster.jpg','./poster-top.jpg',
   'https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.45.4/dist/umd/supabase.js'];
 self.addEventListener('install',function(e){e.waitUntil(caches.open(CACHE).then(function(c){return c.addAll(SHELL);}).then(function(){return self.skipWaiting();}));});
 self.addEventListener('activate',function(e){e.waitUntil(caches.keys().then(function(ks){return Promise.all(ks.map(function(k){return k===CACHE?null:caches.delete(k);}));}).then(function(){return self.clients.claim();}));});

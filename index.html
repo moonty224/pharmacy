@@ -29,7 +29,9 @@ input,select,textarea{font:inherit;color:inherit}
 h1,h2,h3,h4,p{margin:0}
 
 /* header */
-.hdr{background:linear-gradient(158deg,#2a6bea,#1348b8 58%,#0f3d9e);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 18px 18px;border-radius:0 0 24px 24px;position:sticky;top:0;z-index:30;box-shadow:0 10px 26px -18px rgba(15,61,158,.9)}
+.hdr{background:linear-gradient(158deg,#2a6bea,#1348b8 58%,#0f3d9e);color:#fff;padding:calc(14px + env(safe-area-inset-top)) 18px 18px;border-radius:0 0 24px 24px;position:sticky;top:0;z-index:30;box-shadow:0 10px 26px -18px rgba(15,61,158,.9);overflow:hidden}
+.hdr::before{content:'';position:absolute;inset:0;background:url('poster-top.jpg') center/cover no-repeat;opacity:.18;pointer-events:none}
+.hdr>*{position:relative;z-index:1}
 .hdr-row{display:flex;align-items:center;gap:12px}
 .hdr-main{flex:1;min-width:0}
 .hdr h1{font-size:20px;font-weight:800;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
@@ -155,8 +157,9 @@ main{padding:14px 14px calc(var(--tab) + 40px + env(safe-area-inset-bottom));max
 /* ---- v2 additions ---- */
 .tabs{grid-template-columns:repeat(var(--tabs,4),1fr)}
 [hidden]{display:none!important}
-.login{min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:26px 16px 40px;max-width:440px;margin:0 auto}
-.brand{text-align:center;margin-bottom:20px}
+.login{min-height:100vh;display:flex;flex-direction:column;justify-content:center;padding:26px 16px 40px;max-width:440px;margin:0 auto;position:relative}
+.login::before{content:'';position:fixed;inset:0;background:url('poster.jpg') center top/cover no-repeat;opacity:.22;z-index:-1}
+.brand{text-align:center;margin-bottom:20px;background:rgba(255,255,255,.88);border-radius:22px;padding:18px 14px;box-shadow:0 12px 26px -22px rgba(13,27,46,.55)}
 .brand .logo{width:74px;height:74px;border-radius:24px;background:linear-gradient(160deg,#2a6bea,#0f3d9e);display:grid;place-items:center;margin:0 auto 12px;color:#fff;font-weight:800;font-size:26px;box-shadow:0 14px 28px -16px rgba(15,61,158,.95)}
 .brand h1{font-size:20px;font-weight:800}
 .brand p{font-size:12.5px;color:var(--muted);margin-top:5px}
@@ -182,9 +185,18 @@ main{padding:14px 14px calc(var(--tab) + 40px + env(safe-area-inset-bottom));max
 .scanlog .kv{padding:4px 0}
 .scanlog .kv.tot{border-top:1px solid var(--line);margin-top:4px;padding-top:6px;font-weight:800}
 .scanmiss{background:#eef4ff;color:#12409e;border-radius:12px;padding:10px;font-size:14px;margin-top:10px}
+
+/* splash */
+#splash{position:fixed;inset:0;z-index:200;background:#0b2f74 url('poster.jpg') center/cover no-repeat;display:grid;place-items:center;transition:opacity .35s ease}
+#splash.off{opacity:0;pointer-events:none}
+#splash .sp-txt{background:rgba(255,255,255,.92);border-radius:24px;padding:24px 28px;text-align:center;box-shadow:0 22px 50px -24px rgba(6,24,58,.75);max-width:82vw}
+#splash .sp-logo{width:58px;height:58px;border-radius:19px;background:linear-gradient(160deg,#2a6bea,#0f3d9e);color:#fff;font-weight:800;font-size:27px;display:grid;place-items:center;margin:0 auto 12px}
+#splash h2{font-size:17px;font-weight:800;margin:0}
+#splash .sp-sub{font-size:12.5px;color:var(--muted);margin-top:5px}
 </style>
 </head>
 <body>
+<div id="splash"><div class="sp-txt"><div class="sp-logo">د</div><h2>صيدلية د/ مروة أبو العينين</h2><div class="sp-sub">المخزون والمبيعات من أي موبايل</div></div></div>
 <header class="hdr" id="hdr" hidden>
   <div class="hdr-row">
     <div class="hdr-main"><h1 id="hdrTitle">د/ مروة أبو العينين</h1><div class="hdr-sub" id="hdrSub"></div></div>
@@ -209,6 +221,8 @@ var CUR='ج.م';
 var S={profile:null,tab:'home',products:[],sales:[],lines:{},orders:[],staff:[],cart:{},q:'',filter:'all',range:0,busy:false,queued:0};
 var PREVIEW=/[?&]preview=/.test(location.search);
 var PREVIEW_ROLE=/preview=staff/.test(location.search);
+var KEEPSPLASH=/[?&]splash=1/.test(location.search);
+function hideSplash(){ if(KEEPSPLASH) return; var s=document.getElementById('splash'); if(!s) return; s.classList.add('off'); setTimeout(function(){ if(s&&s.parentNode) s.parentNode.removeChild(s); },450); }
 var ICON={
  home:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3 10.5 12 3l9 7.5"/><path d="M5.5 9.5V20h13V9.5"/><path d="M9.5 20v-5.5h5V20"/></svg>',
  box:'<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5z"/><path d="M3.5 7.5 12 12l8.5-4.5"/><path d="M12 12v9"/></svg>',
@@ -1206,9 +1220,9 @@ function boot(){
     var tab=(location.hash||'#home').replace('#','')||'home';
     if(tab==='loginstaff'){ renderLogin(); renderLoginForm('s'); return; }
     if(tab==='waiting'){ S.profile={id:'s2',role:'staff',status:'pending',full_name:'سارة',device_label:'موبايل تاني'}; renderWaiting(); return; }
-    S.tab=tab; renderShell(); renderView(); return;
+    S.tab=tab; renderShell(); renderView(); hideSplash(); return;
   }
-  renderLogin();
+  renderLogin(); hideSplash();
   sb.auth.getSession().then(function(r){
     if(r.data&&r.data.session) afterAuth();
   }).catch(function(){});
