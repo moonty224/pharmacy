@@ -269,6 +269,9 @@ function canStock(){return !!S.profile&&(S.profile.role==='manager'||S.profile.c
 /* ---------------- offline queue ---------------- */
 function qget(){try{return JSON.parse(localStorage.getItem(QUEUE_KEY)||'[]');}catch(e){return [];}}
 function qset(a){try{localStorage.setItem(QUEUE_KEY,JSON.stringify(a));}catch(e){}S.queued=a.length;}
+var FAILED_KEY='pharmacy_queue_failed_v1';
+function fget(){try{return JSON.parse(localStorage.getItem(FAILED_KEY)||'[]');}catch(e){return [];}}
+function fset(a){try{localStorage.setItem(FAILED_KEY,JSON.stringify(a));}catch(e){}}
 
 /* ---------------- offline cache ---------------- */
 var CACHE_KEY='pharmacy_cache_v1';
@@ -303,13 +306,13 @@ function submitSale(items,clientId){
 }
 function flushQueue(){
   var q=qget(); if(!q.length){S.queued=0;return Promise.resolve();}
-  var rest=[],done=0;
+  var rest=[],done=0,rejected=[];
   var chain=Promise.resolve();
   q.forEach(function(job){
     chain=chain.then(function(){
       return sb.rpc('record_sale',{items:job.items,client_id:job.client_id||null}).then(function(r){
         if(r.error){
-          if(/insufficient_stock|not_authorized|bad_qty|unknown_product/.test(r.error.message||'')){done++;}
+          if(/insufficient_stock|not_authorized|bad_qty|unknown_product/.test(r.error.message||'')){rejected.push({items:job.items,at:job.at||null,err:String(r.error.message||'').slice(0,80)});}
           else rest.push(job);
         } else done++;
       }).catch(function(){rest.push(job);});
@@ -317,8 +320,10 @@ function flushQueue(){
   });
   return chain.then(function(){
     qset(rest);
+    if(rejected.length){ fset(fget().concat(rejected)); }
     if(done) toast('تمت مزامنة '+done+' عملية بيع');
     if(rest.length) toast('فيه '+rest.length+' عملية لسه مستنية الشبكة');
+    if(rejected.length) toast(rejected.length+' بيعة أوفلاين مقدرتش تترفع — شوف التنبيه');
   });
 }
 
@@ -508,6 +513,8 @@ function viewHome(){
   if(pend.length) h+='<div style="margin-top:12px"><button class="banner" data-act="tab" data-id="staff"><span>'+pend.length+' موبايل مستني موافقتك</span><span class="badge">'+pend.length+'</span></button></div>';
   if(S.loadErr&&!S.offline) h+='<div style="margin-top:12px"><button class="banner" data-act="retry-load"><span>'+esc(S.loadErr)+' — اضغط للمحاولة تاني</span></button></div>';
   if(S.queued) h+='<div style="margin-top:12px"><button class="banner" data-act="sync"><span>'+S.queued+' عملية بيع مستنية الشبكة</span><span class="badge">'+S.queued+'</span></button></div>';
+  var failed=fget();
+  if(failed.length) h+='<div style="margin-top:12px"><button class="banner" data-act="failed-sheet"><span>'+failed.length+' بيعة أوفلاين مقدرتش تترفع — اضغط للمراجعة</span><span class="badge">'+failed.length+'</span></button></div>';
   h+='<div class="stats">'+
     '<button class="stat'+(low.length?' warn':'')+'" data-act="filter" data-id="low"><span>نواقص المخزون</span><b>'+low.length+'</b></button>'+
     '<button class="stat'+(soon.length?' warn':'')+'" data-act="filter" data-id="soon"><span>قرب الانتهاء</span><b>'+soon.length+'</b></button>'+
@@ -1038,6 +1045,18 @@ function saleDoneSheet(snap,total,info,saleId){
   '<button class="btn ghost wide" style="margin-top:8px" data-act="close-sheet">تمام</button>';
   openSheet('تم تسجيل البيع',h);
 }
+function failedSheet(){
+  var f=fget();
+  if(!f.length) return toast('مفيش حاجة');
+  var body='<p class="small muted" style="margin-bottom:10px">البيعات دي اتسجلت والنت مقطوع. أول ما النت رجع، المخزون مكانش كافي أو الصنف اتغير، فمقدرتش تتسجل. سجّلها تاني من شاشة البيع لو حصلت فعلًا.</p>';
+  body+='<div class="list">'+f.map(function(x){
+    var n=(x.items||[]).reduce(function(a,i){return a+num(i.qty);},0);
+    var names=(x.items||[]).map(function(i){var p=S.products.filter(function(q){return q.id===i.product_id;})[0];return (p?p.name:'صنف')+' × '+i.qty;}).join('، ');
+    return '<div class="item"><div class="item-main"><div class="item-name">'+esc(names||(n+' وحدة'))+'</div><div class="item-meta"><span>'+(x.at?fmtDate(x.at):'')+'</span><span>'+esc(String(x.err||'').slice(0,60))+'</span></div></div></div>';
+  }).join('')+'</div>';
+  body+='<button class="btn ghost wide" style="margin-top:12px" data-act="failed-clear">مسحتهم بعد ما راجعتها</button>';
+  openSheet('بيعات أوفلاين مقدرتش تترفع',body);
+}
 function voidAsk(id){
   var s=S.sales.filter(function(x){return x.id===id;})[0];
   var amt=s?money(s.total):'';
@@ -1210,6 +1229,8 @@ document.addEventListener('click',function(e){
   if(act==='staff-status'){ setStaffStatus(id,vv); return; }
   if(act==='staff-perm'){ setStaffPerm(id,vv==='on'); return; }
   if(act==='sale'){ saleSheet(id); return; }
+  if(act==='failed-sheet'){ failedSheet(); return; }
+  if(act==='failed-clear'){ fset([]); closeSheet(); toast('اتمسحوا'); renderView(); return; }
   if(act==='void-ask'){ voidAsk(id); return; }
   if(act==='void-sale'){ voidSale(id); return; }
   if(act==='range'){ S.range=Number(id); loadSales().then(renderView); return; }
