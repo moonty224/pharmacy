@@ -286,6 +286,8 @@ function fset(a){try{localStorage.setItem(FAILED_KEY,JSON.stringify(a));}catch(e
 
 /* ---------------- offline cache ---------------- */
 var CACHE_KEY='pharmacy_cache_v1';
+var DEVKEY_KEY='pharmacy_device_key_v1';
+function devKey(){try{var k=localStorage.getItem(DEVKEY_KEY);if(!k){k='d'+Date.now().toString(36)+Math.random().toString(36).slice(2,10);localStorage.setItem(DEVKEY_KEY,k);}return k;}catch(e){return '';}}
 function cacheSave(){try{var ps=S.products.filter(function(p){return !p._pending;});localStorage.setItem(CACHE_KEY,JSON.stringify({at:Date.now(),profile:S.profile,products:ps,staff:S.staff,sales:S.sales,lines:S.lines,orders:S.orders}));}catch(e){}}
 function cacheGet(){try{return JSON.parse(localStorage.getItem(CACHE_KEY)||'null');}catch(e){return null;}}
 function cacheRestore(){
@@ -437,8 +439,19 @@ function doLoginStaff(){
   busy(true);
   sb.auth.signInAnonymously({options:{data:{full_name:name.trim(),device_label:dev.trim()}}}).then(function(r){
     if(r.error){busy(false);return toast(r.error.message);}
-    return afterAuth();
+    var nm=name.trim(), dv=dev.trim();
+    return claimProfile(nm,dv).then(function(ok){ if(!ok) return afterAuth(); });
   }).catch(function(e){ busy(false); toast(mapErr(e)); });
+}
+function claimProfile(name,dev){
+  var key=devKey();
+  return sb.rpc('claim_staff',{p_name:(name||'').trim(),p_device:(dev||'').trim(),p_key:key}).then(function(r){
+    if(r&&!r.error&&r.data){
+      var d=Array.isArray(r.data)?r.data[0]:r.data;
+      if(d&&d.id){S.profile=d;S.offline=false;cacheSave();route();return true;}
+    }
+    return false;
+  }).catch(function(){return false;});
 }
 function afterAuth(){
   return sb.auth.getUser().then(function(u){
@@ -447,15 +460,23 @@ function afterAuth(){
     return sb.from('profiles').select('*').eq('id',user.id).maybeSingle().then(function(r){
       if(r.error){
         var cc=cacheGet();
-        if(cc&&cc.profile&&cc.profile.id===user.id){S.profile=cc.profile;S.offline=true;route();return;}
-        toast('مشكلة في الاتصال بالسيرفر');renderLogin();return;
+        if(cc&&cc.profile){S.profile=cc.profile;S.offline=true;route();return;}
+        toast('مشكلة في الاتصال بالسيرفر — جرّب تاني');renderLogin();return;
       }
       var prof=r.data;
       if(!prof){
-        return sb.from('profiles').insert({id:user.id,full_name:(user.user_metadata&&user.user_metadata.full_name)||'',device_label:(user.user_metadata&&user.user_metadata.device_label)||''}).select().maybeSingle().then(function(r2){S.profile=r2.data||{id:user.id,role:'staff',status:'pending',full_name:''};route();});
+        var md=user.user_metadata||{};
+        return claimProfile(md.full_name,md.device_label).then(function(ok){
+          if(ok) return;
+          return sb.from('profiles').insert({id:user.id,full_name:md.full_name||'',device_label:md.device_label||'',device_key:devKey()||null}).select().maybeSingle().then(function(r2){S.profile=r2.data||{id:user.id,role:'staff',status:'pending',full_name:''};route();});
+        });
       }
-      S.profile=prof; route();
+      S.profile=prof; cacheSave(); route();
     });
+  }).catch(function(e){
+    var cc=cacheGet();
+    if(cc&&cc.profile){S.profile=cc.profile;S.offline=true;route();return;}
+    toast(mapErr(e)); renderLogin();
   });
 }
 function route(){
@@ -488,7 +509,7 @@ function renderWaiting(){
 function refreshStatus(){
   return sb.from('profiles').select('*').eq('id',S.profile.id).maybeSingle().then(function(r){
     if(r.error){ return toast(mapErr(r.error)); }
-    if(r.data){S.profile=r.data;}
+    if(r.data){S.profile=r.data;cacheSave();}
     if(S.profile.status==='active'){toast('تمت الموافقة، أهلاً بيك');route();}
     else toast('لسه مستني موافقة المدير');
   }).catch(function(e){ toast(mapErr(e)); });
