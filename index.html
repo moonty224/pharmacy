@@ -218,7 +218,14 @@ main{padding:14px 14px calc(var(--tab) + 40px + env(safe-area-inset-bottom));max
 'use strict';
 var SUPABASE_URL='https://mkpzeogltblymhxapzqn.supabase.co';
 var SUPABASE_KEY='eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6Im1rcHplb2dsdGJseW1oeGFwenFuIiwicm9sZSI6ImFub24iLCJpYXQiOjE3OTY3NDYwMzMsImV4cCI6MjExMjMyMjAzM30.dkPwgONRSJR9XiI_BI-JbCnApgPTGeeJXmUQQfms3sY';
-var sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY);
+/* every request gets a deadline: a request that never answers must not freeze the screen */
+function tfetch(input,init){
+  var opts=init||{}, ctrl=null;
+  try{ if(typeof AbortController!=='undefined'){ ctrl=new AbortController(); opts.signal=ctrl.signal; } }catch(e){}
+  var t=setTimeout(function(){ if(ctrl){ try{ ctrl.abort(); }catch(e){} } },15000);
+  return fetch(input,opts).then(function(r){ clearTimeout(t); return r; },function(e){ clearTimeout(t); throw e; });
+}
+var sb=window.supabase.createClient(SUPABASE_URL,SUPABASE_KEY,{global:{fetch:tfetch}});
 var QUEUE_KEY='pharmacy_queue_v2';
 var CUR='ج.م';
 var S={profile:null,tab:'home',products:[],sales:[],lines:{},orders:[],staff:[],cart:{},q:'',filter:'all',range:0,busy:false,queued:0};
@@ -252,7 +259,7 @@ function mapErr(e){
   if(/bad_qty/i.test(m)) return 'الكمية غلط';
   if(/unknown_product/i.test(m)) return 'الصنف ده مش موجود في المخزن';
   if(/duplicate|unique|23505/i.test(m)) return 'الباركود ده مسجل لصنف تاني';
-  if(/Failed to fetch|NetworkError|network|offline|Load failed|timeout/i.test(m)) return 'الشبكة قطعت';
+  if(/Failed to fetch|NetworkError|network|offline|Load failed|timeout|abort|AbortError/i.test(m)) return 'الشبكة بطيئة أو مقطوعة — جرّب تاني';
   if(/JWT|refresh token|invalid claim/i.test(m)) return 'الدخول انتهى — اعمل خروج وادخل تاني';
   return 'مشكلة: '+m.slice(0,90);
 }
@@ -273,7 +280,7 @@ var FAILED_KEY='pharmacy_queue_failed_v1';
 var PQUEUE_KEY='pharmacy_queue_products_v1';
 function pqget(){try{return JSON.parse(localStorage.getItem(PQUEUE_KEY)||'[]');}catch(e){return [];}}
 function pqset(a){try{localStorage.setItem(PQUEUE_KEY,JSON.stringify(a));}catch(e){}}
-function failAdd(kind,label,err){var f=fget();f.push({kind:kind,label:label,at:new Date().toISOString(),err:String(err||'').slice(0,90)});fset(f);}
+function failAdd(kind,label,err,raw){var f=fget();var e={kind:kind,label:label,at:new Date().toISOString(),err:String(err||'').slice(0,120)};if(raw)e.row=raw;f.push(e);fset(f);}
 function fget(){try{return JSON.parse(localStorage.getItem(FAILED_KEY)||'[]');}catch(e){return [];}}
 function fset(a){try{localStorage.setItem(FAILED_KEY,JSON.stringify(a));}catch(e){}}
 
@@ -299,9 +306,17 @@ function mergePending(){
     p._pending=true; S.products.push(p);
   });
 }
+/* only columns the products table actually has; anything else is rejected by the server */
+var PRODUCT_COLS=['name','category','unit','units_per_box','price','cost','qty','min_qty','expiry','barcode','active','updated_by'];
+function productBody(row){
+  var body={};
+  PRODUCT_COLS.forEach(function(k){ if(row[k]!==undefined&&row[k]!==null) body[k]=row[k]; });
+  return body;
+}
+function isNetErr(m){return /Failed to fetch|NetworkError|network|offline|Load failed|timeout|fetch failed/i.test(String(m||''));}
 function syncPendingProducts(){
   var q=pqget(); if(!q.length) return Promise.resolve();
-  var sent=[],left=[],conflict=0;
+  var sent=[],left=[],conflict=0,rejected=0;
   var chain=Promise.resolve();
   q.forEach(function(row){
     chain=chain.then(function(){
@@ -312,16 +327,15 @@ function syncPendingProducts(){
         if(found){
           var same=String(found.name||'')===String(row.name)&&num(found.qty)===num(row.qty)&&String(found.barcode||'')===String(row.barcode||'');
           if(same){ sent.push(row.id); return; }               /* our own earlier insert that already landed */
-          failAdd('product',row.name+' ('+row.qty+' وحدة)','الصنف موجود بالفعل في المخزون المشترك');
+          failAdd('product',row.name+' ('+row.qty+' وحدة)','الصنف موجود بالفعل في المخزون المشترك',row);
           conflict++; return;
         }
-        var body={}; for(var k in row){ if(k!=='_pending') body[k]=row[k]; }
-        return sb.from('products').insert(body).then(function(r2){
-          if(r2.error){
-            var m=r2.error.message||'';
-            if(/duplicate|unique|23505/i.test(m)){ failAdd('product',row.name+' ('+row.qty+' وحدة)','الباركود مسجل لصنف تاني'); sent.push(row.id); }
-            else left.push(row);
-          } else sent.push(row.id);
+        return sb.from('products').insert(productBody(row)).then(function(r2){
+          if(!r2.error){ sent.push(row.id); return; }
+          var m=(r2.error&&r2.error.message)||String(r2.error);
+          if(/duplicate|unique|23505/i.test(m)){ failAdd('product',row.name+' ('+row.qty+' وحدة)','الباركود مسجل لصنف تاني',row); conflict++; return; }
+          if(isNetErr(m)){ left.push(row); return; }          /* really offline: keep it, retry later */
+          failAdd('product',row.name+' ('+row.qty+' وحدة)',m,row); rejected++;   /* server refused: say why, do not loop */
         });
       });
     }).catch(function(){ left.push(row); });
@@ -331,7 +345,8 @@ function syncPendingProducts(){
     if(sent.length) toast(sent.length+' دواء اترفع للمخزون المشترك');
     if(left.length) toast(left.length+' دواء لسه مستني النت — محفوظ على الموبايل');
     if(conflict) toast(conflict+' دواء موجود بالفعل في المخزون — شوف التنبيه');
-    if(sent.length||conflict) return reload();
+    if(rejected) toast(rejected+' دواء مقدرش يترفع — شوف التنبيه');
+    if(sent.length||conflict||rejected) return reload();
   });
 }
 function offlineBar(){
@@ -414,7 +429,7 @@ function doLoginManager(){
   sb.auth.signInWithPassword({email:email.trim(),password:pass}).then(function(r){
     if(r.error){busy(false);return toast(r.error.message.indexOf('Invalid')>=0?'الإيميل أو كلمة السر غلط':r.error.message);}
     return afterAuth();
-  });
+  }).catch(function(e){ busy(false); toast(mapErr(e)); });
 }
 function doLoginStaff(){
   var name=($('#l-name')||{}).value||'', dev=($('#l-dev')||{}).value||'';
@@ -423,7 +438,7 @@ function doLoginStaff(){
   sb.auth.signInAnonymously({options:{data:{full_name:name.trim(),device_label:dev.trim()}}}).then(function(r){
     if(r.error){busy(false);return toast(r.error.message);}
     return afterAuth();
-  });
+  }).catch(function(e){ busy(false); toast(mapErr(e)); });
 }
 function afterAuth(){
   return sb.auth.getUser().then(function(u){
@@ -450,6 +465,10 @@ function route(){
   loadAll().then(function(){
     go(S.tab||'home');
     if(!S.offline&&(S.queued||pqget().length)) syncPendingProducts().then(flushQueue).then(function(){reload();});
+  }).catch(function(e){
+    S.offline=true; cacheRestore(); mergePending();
+    go(S.tab||'home');
+    toast(mapErr(e));
   });
 }
 function renderWaiting(){
@@ -468,10 +487,11 @@ function renderWaiting(){
 }
 function refreshStatus(){
   return sb.from('profiles').select('*').eq('id',S.profile.id).maybeSingle().then(function(r){
+    if(r.error){ return toast(mapErr(r.error)); }
     if(r.data){S.profile=r.data;}
     if(S.profile.status==='active'){toast('تمت الموافقة، أهلاً بيك');route();}
     else toast('لسه مستني موافقة المدير');
-  });
+  }).catch(function(e){ toast(mapErr(e)); });
 }
 function logout(){
   sb.auth.signOut().then(function(){S.profile=null;S.products=[];S.sales=[];S.cart={};S.tab='home';renderLogin();});
@@ -1176,7 +1196,7 @@ function saveItem(id){
     if(r.error) return toast(mapErr(r.error));
     if(f.units_per_box>1) setUnitOk(id,false);
     closeSheet(); toast('تم الحفظ'); reload();
-  });
+  }).catch(function(e){ toast(mapErr(e)); });
 }
 function doImport(){
   var txt=v('f-import');
@@ -1224,7 +1244,7 @@ function voidSale(id){
   sb.rpc('void_sale',{sale_id:id}).then(function(r){
     if(r.error) return toast('مشكلة: '+mapErr(r.error));
     closeSheet(); toast('اتلغت الفاتورة ورجعت الكمية للمخزون'); reload();
-  });
+  }).catch(function(e){ toast(mapErr(e)); });
 }
 
 document.addEventListener('click',function(e){
@@ -1319,6 +1339,15 @@ window.addEventListener('online',function(){ S.offline=false; if(S.profile) sync
 window.addEventListener('offline',function(){ S.offline=true; if(S.profile) renderView(); });
 document.addEventListener('change',function(e){ if(e.target&&e.target.id==='f-restore') restoreFromFile(e.target); });
 document.addEventListener('input',function(e){ if(e.target&&/^f-(price|upb|unit)$/.test(e.target.id)) refreshUnitHint(); });
+/* a promise nobody handled must still tell the user, and must never leave a button stuck */
+window.addEventListener('unhandledrejection',function(e){
+  var m=(e&&e.reason&&(e.reason.message||e.reason))||'';
+  try{ busy(false);
+    var b=document.querySelector('[data-act="confirm-sale"]');
+    if(b){ b.disabled=false; b.textContent='تأكيد البيع'; }
+    if(S.profile) toast(mapErr({message:String(m)}));
+  }catch(x){}
+});
 
 /* ---------------- preview fixtures ---------------- */
 function seed(){
